@@ -1,0 +1,195 @@
+rules:
+  - id: CSRF-001
+    name: "Missing CSRF Protection"
+    category: csrf
+    severity: HIGH
+    cwe: "CWE-352"
+    confidence: MEDIUM
+    fix: >
+      Use a framework-provided CSRF token on every state-changing form and AJAX request.
+      Django: ensure 'django.middleware.csrf.CsrfViewMiddleware' is in MIDDLEWARE
+              and use {% csrf_token %} in every POST form.
+      PHP/Laravel: add @csrf to Blade forms; use VerifyCsrfToken middleware.
+      Vanilla PHP: generate a random token per session, store in $_SESSION['csrf'],
+                   embed in forms, and validate on every POST.
+    references:
+      - "https://owasp.org/www-community/attacks/csrf"
+      - "https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html"
+      - "https://cwe.mitre.org/data/definitions/352.html"
+    patterns:
+      php:
+        - regex: "(?i)<form[^>]*method\\s*=\\s*['\"]post['\"][^>]*>"
+          message: "POST form detected — verify a CSRF token is included and validated server-side"
+        - regex: "(?i)\\$_POST\\s*\\["
+          message: "POST data handled without visible CSRF token check — verify CSRF protection is in place"
+      python:
+        - regex: "(?i)@app\\.route\\([^)]+methods\\s*=\\s*\\[[^]]*'POST'[^]]*\\]"
+          message: "Flask POST route — ensure flask-wtf or a manual CSRF token validates the request"
+        - regex: "(?i)csrf_exempt"
+          message: "CSRF protection explicitly disabled — ensure this endpoint does not perform state changes"
+      javascript:
+        - regex: "(?i)method\\s*:\\s*['\"]POST['\"](?![\\s\\S]{0,200}csrf)"
+          message: "fetch/XHR POST request — ensure a CSRF token header (X-CSRFToken) is included"
+
+  - id: SSRF-001
+    name: "Server-Side Request Forgery (SSRF)"
+    category: ssrf
+    severity: HIGH
+    cwe: "CWE-918"
+    confidence: MEDIUM
+    fix: >
+      Never pass user-controlled URLs directly to HTTP client functions.
+      Validate the URL against an allowlist of permitted domains/schemes.
+      Block requests to private IP ranges (10.x, 172.16.x, 192.168.x, 169.254.x, ::1).
+      Python example:
+        from urllib.parse import urlparse
+        parsed = urlparse(user_url)
+        assert parsed.scheme in ('http', 'https'), 'Invalid scheme'
+        assert parsed.hostname in ALLOWED_HOSTS, 'Domain not permitted'
+    references:
+      - "https://owasp.org/www-community/attacks/Server_Side_Request_Forgery"
+      - "https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html"
+      - "https://cwe.mitre.org/data/definitions/918.html"
+    patterns:
+      python:
+        - regex: "requests\\.(get|post|put|delete|head|request)\\s*\\(\\s*(?:request\\.|args\\.|form\\.|data\\.)"
+          message: "requests called with what appears to be user-supplied URL — SSRF risk"
+        - regex: "urllib\\.(request\\.urlopen|parse\\.urljoin)\\s*\\([^)]*(?:request\\.|args\\.|form\\.)"
+          message: "urllib called with user-supplied input — validate URL before making outbound request"
+        - regex: "(?i)http_client|httplib|aiohttp\\.ClientSession\\(\\)[\\s\\S]{0,80}\\.(?:get|post)\\([^)]*(?:request\\.|args\\.)"
+          message: "HTTP client called with user-controlled URL — validate against an allowlist"
+      php:
+        - regex: "(?i)curl_setopt\\s*\\([^,]+,\\s*CURLOPT_URL\\s*,\\s*\\$_(GET|POST|REQUEST)"
+          message: "cURL URL set from user input — SSRF risk; validate and restrict to an allowlist"
+        - regex: "(?i)file_get_contents\\s*\\([^)]*\\$_(GET|POST|REQUEST)"
+          message: "file_get_contents with user-controlled URL can make arbitrary outbound requests"
+      javascript:
+        - regex: "(?i)(fetch|axios\\.(get|post)|http\\.get)\\s*\\([^)]*(?:req\\.|params\\.|body\\.|query\\.)"
+          message: "HTTP request made with user-supplied URL — validate against an allowlist to prevent SSRF"
+
+  - id: REDIRECT-001
+    name: "Open Redirect"
+    category: open_redirect
+    severity: MEDIUM
+    cwe: "CWE-601"
+    confidence: MEDIUM
+    fix: >
+      Never redirect to a URL taken directly from user input.
+      Use a whitelist of permitted redirect destinations, or only allow
+      relative paths (validate they start with '/' and do not start with '//').
+      Python/Flask: return redirect(url_for('safe_endpoint'))
+      PHP: header('Location: /dashboard'); exit;
+    references:
+      - "https://cheatsheetseries.owasp.org/cheatsheets/Unvalidated_Redirects_and_Forwards_Cheat_Sheet.html"
+      - "https://cwe.mitre.org/data/definitions/601.html"
+    patterns:
+      php:
+        - regex: "(?i)header\\s*\\(\\s*['\"]Location:\\s*['\"]\\s*\\.\\s*\\$_(GET|POST|REQUEST)"
+          message: "HTTP redirect destination taken from user input — open redirect vulnerability"
+        - regex: "(?i)header\\s*\\([^)]*Location[^)]*\\$_(GET|POST|REQUEST)"
+          message: "User-controlled value used in Location header redirect"
+      python:
+        - regex: "(?i)redirect\\s*\\(\\s*request\\.(args|form|values|json)"
+          message: "Flask redirect with user-supplied URL — validate against a whitelist"
+        - regex: "(?i)HttpResponseRedirect\\s*\\([^)]*request\\.(GET|POST|data)"
+          message: "Django HttpResponseRedirect with user-supplied URL — open redirect risk"
+      javascript:
+        - regex: "(?i)(window\\.location|location\\.href|location\\.replace)\\s*=\\s*(?:req\\.|params\\.|body\\.|query\\.)"
+          message: "Browser redirect set from user-controlled value — open redirect risk"
+        - regex: "(?i)res\\.redirect\\s*\\([^)]*(?:req\\.|params\\.|body\\.|query\\.)"
+          message: "Express res.redirect() with user input — validate destination before redirecting"
+
+  - id: XXE-001
+    name: "XML External Entity (XXE) Injection"
+    category: xxe
+    severity: HIGH
+    cwe: "CWE-611"
+    confidence: MEDIUM
+    fix: >
+      Disable external entity processing in your XML parser.
+      Python (lxml):
+        parser = etree.XMLParser(resolve_entities=False, no_network=True)
+      Python (stdlib xml.etree.ElementTree):
+        Safe by default since Python 3.8 (defusedxml recommended for older versions).
+      PHP:
+        libxml_disable_entity_loader(true);  // PHP < 8.0
+        Use PHP 8.0+ where external entity loading is disabled by default.
+    references:
+      - "https://owasp.org/www-community/vulnerabilities/XML_External_Entity_(XXE)_Processing"
+      - "https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html"
+      - "https://cwe.mitre.org/data/definitions/611.html"
+    patterns:
+      python:
+        - regex: "(?i)etree\\.(parse|fromstring|XML)\\s*\\("
+          message: "lxml/ElementTree XML parsing — ensure external entities are disabled (use defusedxml)"
+        - regex: "(?i)xml\\.dom\\.minidom\\.parse"
+          message: "minidom.parse() is vulnerable to XXE — use defusedxml.minidom instead"
+        - regex: "(?i)xml\\.sax\\.parse"
+          message: "xml.sax.parse() can process external entities — use defusedxml.sax"
+        - regex: "(?i)import\\s+lxml(?!\\.etree.*resolve_entities=False)"
+          message: "lxml imported — ensure XMLParser is configured with resolve_entities=False"
+      php:
+        - regex: "(?i)(simplexml_load_string|simplexml_load_file|DOMDocument->load)\\s*\\("
+          message: "PHP XML parser used — ensure libxml_disable_entity_loader(true) is called first"
+        - regex: "(?i)new\\s+DOMDocument\\s*\\("
+          message: "DOMDocument instantiated — call libxml_disable_entity_loader(true) before parsing untrusted XML"
+
+  - id: HEADER-001
+    name: "Missing or Insecure HTTP Security Headers"
+    category: security_headers
+    severity: LOW
+    cwe: "CWE-693"
+    confidence: LOW
+    fix: >
+      Add these headers to every HTTP response:
+        Content-Security-Policy: default-src 'self'
+        X-Content-Type-Options: nosniff
+        X-Frame-Options: DENY
+        Strict-Transport-Security: max-age=31536000; includeSubDomains
+        Referrer-Policy: strict-origin-when-cross-origin
+        Permissions-Policy: geolocation=(), microphone=(), camera=()
+      Python/Flask: use flask-talisman.
+      PHP: add header() calls in a shared bootstrap file.
+    references:
+      - "https://owasp.org/www-project-secure-headers/"
+      - "https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Headers_Cheat_Sheet.html"
+    patterns:
+      php:
+        - regex: "(?i)header\\s*\\(\\s*['\"]X-Frame-Options:\\s*ALLOWALL"
+          message: "X-Frame-Options set to ALLOWALL — use DENY or SAMEORIGIN to prevent clickjacking"
+        - regex: "(?i)header\\s*\\(\\s*['\"]Access-Control-Allow-Origin:\\s*\\*"
+          message: "CORS wildcard (*) allows any origin — restrict to specific trusted domains"
+      python:
+        - regex: "(?i)Access-Control-Allow-Origin['\"]?\\s*[,:=]\\s*['\"]?\\*"
+          message: "CORS wildcard (*) in Python response — restrict to known origins"
+        - regex: "(?i)CORS_ALLOW_ALL_ORIGINS\\s*=\\s*True"
+          message: "Django CORS_ALLOW_ALL_ORIGINS=True — allow only specific origins in production"
+      javascript:
+        - regex: "(?i)(setHeader|header)\\s*\\(\\s*['\"]Access-Control-Allow-Origin['\"]\\s*,\\s*['\"]\\*['\"]"
+          message: "Express CORS wildcard — restrict Access-Control-Allow-Origin to trusted origins"
+
+  - id: SQLI-NOSQL-001
+    name: "NoSQL Injection"
+    category: nosql_injection
+    severity: HIGH
+    cwe: "CWE-943"
+    confidence: MEDIUM
+    fix: >
+      Never build MongoDB query objects from raw user input without sanitization.
+      Validate that user-supplied values are the expected primitive types (string, number).
+      Use schema validation (Mongoose, Joi) to reject unexpected operator keys ($where, $gt, etc.).
+      Avoid using $where with user input — it executes JavaScript server-side.
+    references:
+      - "https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/07-Input_Validation_Testing/05.6-Testing_for_NoSQL_Injection"
+      - "https://cwe.mitre.org/data/definitions/943.html"
+    patterns:
+      javascript:
+        - regex: "(?i)\\.find\\s*\\(\\s*(?:req\\.|params\\.|body\\.|query\\.)"
+          message: "MongoDB .find() called with user input directly — NoSQL injection risk"
+        - regex: "(?i)\\.findOne\\s*\\(\\s*(?:req\\.|params\\.|body\\.|query\\.)"
+          message: "MongoDB .findOne() with user-controlled query object"
+        - regex: "(?i)\\$where\\s*:"
+          message: "$where executes JavaScript on the MongoDB server — never use with user input"
+      python:
+        - regex: "(?i)\\.find\\s*\\(\\s*(?:request\\.|args\\.|form\\.)"
+          message: "PyMongo .find() called with user input — validate query keys before querying"

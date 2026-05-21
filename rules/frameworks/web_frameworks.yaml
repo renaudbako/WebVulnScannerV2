@@ -1,0 +1,249 @@
+rules:
+  # ── Flask ────────────────────────────────────────────────────────────────────
+
+  - id: FLASK-001
+    name: "Flask — render_template_string with User Input"
+    category: ssti
+    severity: CRITICAL
+    cwe: "CWE-94"
+    confidence: HIGH
+    fix: >
+      Never pass user-controlled strings to render_template_string().
+      Use render_template() with a static template file instead:
+        return render_template('page.html', name=request.args.get('name'))
+      The Jinja2 template engine will auto-escape {{ name }} safely.
+    references:
+      - "https://owasp.org/www-community/attacks/Server_Side_Template_Injection"
+    patterns:
+      python:
+        - regex: "render_template_string\\s*\\([^)]*(?:request\\.|args\\.|form\\.|json\\.)"
+          message: "render_template_string() with user input — Jinja2 SSTI allows full RCE"
+        - regex: "render_template_string\\s*\\(\\s*f[\"']"
+          message: "render_template_string() with f-string — user input in template causes SSTI"
+
+  - id: FLASK-002
+    name: "Flask — Hardcoded Secret Key"
+    category: secrets
+    severity: HIGH
+    cwe: "CWE-798"
+    confidence: HIGH
+    fix: >
+      Load the secret key from an environment variable:
+        app.secret_key = os.environ['FLASK_SECRET_KEY']
+      Generate a strong key:  python -c "import secrets; print(secrets.token_hex(32))"
+    references:
+      - "https://flask.palletsprojects.com/en/stable/config/#SECRET_KEY"
+    patterns:
+      python:
+        - regex: "(?:app\\.secret_key|SECRET_KEY)\\s*=\\s*['\"][^'\"]{4,}['\"]"
+          message: "Flask secret_key appears hardcoded — load from environment variable"
+        - regex: "app\\.config\\[['\"]SECRET_KEY['\"]\\]\\s*=\\s*['\"][^'\"]{4,}['\"]"
+          message: "Flask SECRET_KEY hardcoded in config — use os.environ instead"
+
+  - id: FLASK-003
+    name: "Flask — Debug Mode Enabled"
+    category: configuration
+    severity: HIGH
+    cwe: "CWE-489"
+    confidence: HIGH
+    fix: >
+      Never run Flask with debug=True in production.
+      The Werkzeug debugger allows arbitrary code execution on the server.
+        app.run(debug=os.environ.get('FLASK_DEBUG', '0') == '1')
+    references:
+      - "https://flask.palletsprojects.com/en/stable/config/#DEBUG"
+    patterns:
+      python:
+        - regex: "app\\.run\\([^)]*debug\\s*=\\s*True"
+          message: "Flask app.run(debug=True) — the Werkzeug debugger enables RCE in debug mode"
+
+  - id: FLASK-004
+    name: "Flask — Missing CSRF Protection on State-Changing Routes"
+    category: csrf
+    severity: HIGH
+    cwe: "CWE-352"
+    confidence: MEDIUM
+    fix: >
+      Use Flask-WTF for automatic CSRF protection:
+        from flask_wtf.csrf import CSRFProtect
+        csrf = CSRFProtect(app)
+      Or validate tokens manually using flask.session.
+    references:
+      - "https://flask-wtf.readthedocs.io/en/stable/csrf.html"
+    patterns:
+      python:
+        - regex: "@(?:app|bp)\\.route\\([^)]+methods\\s*=\\s*\\[[^\\]]*'POST'[^\\]]*\\](?![\\s\\S]{0,500}csrf)"
+          message: "Flask POST route without visible CSRF protection — use Flask-WTF CSRFProtect"
+
+  # ── FastAPI ───────────────────────────────────────────────────────────────────
+
+  - id: FASTAPI-001
+    name: "FastAPI — SQL Injection via f-string in Query"
+    category: sql_injection
+    severity: CRITICAL
+    cwe: "CWE-89"
+    confidence: HIGH
+    fix: >
+      Use SQLAlchemy's parameterized text():
+        from sqlalchemy import text
+        result = db.execute(text("SELECT * FROM t WHERE id = :id"), {"id": user_id})
+      Or use the ORM: db.query(User).filter(User.id == user_id).first()
+    references:
+      - "https://docs.sqlalchemy.org/en/20/core/sqlelement.html#sqlalchemy.sql.expression.text"
+    patterns:
+      python:
+        - regex: "db\\.execute\\s*\\(\\s*f[\"']"
+          message: "SQLAlchemy db.execute() with f-string — SQL injection in FastAPI route"
+        - regex: "(?:session|db)\\.execute\\s*\\(\\s*[\"'][^\"']*[\"']\\s*\\+\\s*\\w"
+          message: "SQLAlchemy execute() with string concatenation"
+
+  - id: FASTAPI-002
+    name: "FastAPI — Unvalidated File Upload Path"
+    category: path_traversal
+    severity: HIGH
+    cwe: "CWE-22"
+    confidence: MEDIUM
+    fix: >
+      Always validate uploaded filenames with a safe name function:
+        import os
+        safe_name = os.path.basename(file.filename)
+        dest = UPLOAD_DIR / safe_name
+        assert dest.resolve().is_relative_to(UPLOAD_DIR.resolve())
+    references:
+      - "https://owasp.org/www-community/attacks/Path_Traversal"
+    patterns:
+      python:
+        - regex: "UploadFile[\\s\\S]{0,200}\\.filename(?![\\s\\S]{0,100}basename|secure_filename)"
+          message: "UploadFile.filename used without sanitization — path traversal risk"
+
+  # ── Laravel ───────────────────────────────────────────────────────────────────
+
+  - id: LARAVEL-001
+    name: "Laravel — Raw DB Query with User Input"
+    category: sql_injection
+    severity: CRITICAL
+    cwe: "CWE-89"
+    confidence: HIGH
+    fix: >
+      Use Eloquent ORM or parameter binding:
+        DB::select('SELECT * FROM users WHERE id = ?', [$id]);
+        User::where('id', $id)->first();
+      Never use DB::statement() or DB::select() with string concatenation.
+    references:
+      - "https://laravel.com/docs/queries"
+    patterns:
+      php:
+        - regex: "DB::(statement|select|insert|update|delete)\\s*\\([^)]*\\.\\s*\\$(?:request|_GET|_POST)"
+          message: "Laravel DB facade called with user input concatenation — SQL injection risk"
+        - regex: "DB::raw\\s*\\([^)]*\\.\\s*\\$"
+          message: "DB::raw() with variable concatenation — never use raw with user-controlled values"
+
+  - id: LARAVEL-002
+    name: "Laravel — Mass Assignment Without $fillable / $guarded"
+    category: mass_assignment
+    severity: HIGH
+    cwe: "CWE-915"
+    confidence: MEDIUM
+    fix: >
+      Define $fillable or $guarded on every Eloquent model:
+        protected $fillable = ['name', 'email'];   // allowlist
+        protected $guarded  = ['id', 'is_admin']; // blocklist
+      Never call Model::create($request->all()) without a fillable guard.
+    references:
+      - "https://laravel.com/docs/eloquent#mass-assignment"
+    patterns:
+      php:
+        - regex: "::create\\s*\\(\\s*\\$request->all\\(\\)"
+          message: "Mass assignment from $request->all() without $fillable guard — parameter tampering risk"
+        - regex: "->fill\\s*\\(\\s*\\$request->all\\(\\)"
+          message: "->fill($request->all()) without mass-assignment protection"
+
+  - id: LARAVEL-003
+    name: "Laravel — Missing CSRF Protection"
+    category: csrf
+    severity: HIGH
+    cwe: "CWE-352"
+    confidence: HIGH
+    fix: >
+      Laravel's VerifyCsrfToken middleware is enabled by default.
+      If you added a route to $except in VerifyCsrfToken, re-evaluate whether that's necessary.
+      For API routes, use Sanctum or Passport token authentication instead.
+    references:
+      - "https://laravel.com/docs/csrf"
+    patterns:
+      php:
+        - regex: "protected\\s+\\$except\\s*=\\s*\\[[^\\]]+\\]"
+          message: "CSRF $except list found — verify these routes are protected by other means"
+
+  # ── Express / Node.js ─────────────────────────────────────────────────────────
+
+  - id: EXPRESS-001
+    name: "Express — Missing Helmet Security Headers"
+    category: security_headers
+    severity: MEDIUM
+    cwe: "CWE-693"
+    confidence: MEDIUM
+    fix: >
+      Add the Helmet middleware to set secure HTTP headers automatically:
+        const helmet = require('helmet');
+        app.use(helmet());
+      This sets CSP, X-Frame-Options, X-Content-Type-Options, and more.
+    references:
+      - "https://helmetjs.github.io/"
+    patterns:
+      javascript:
+        - regex: "express\\s*\\(\\s*\\)(?![\\s\\S]{0,500}helmet)"
+          message: "Express app created without Helmet middleware — security headers are not set"
+
+  - id: EXPRESS-002
+    name: "Express — Raw User Input Sent Directly to Response"
+    category: xss
+    severity: HIGH
+    cwe: "CWE-79"
+    confidence: HIGH
+    fix: >
+      Never send user input directly in HTML responses.
+      Use a template engine with auto-escaping (Handlebars, EJS, Pug) or
+      encode manually: res.send(he.encode(req.body.input))
+    references:
+      - "https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html"
+    patterns:
+      javascript:
+        - regex: "res\\.send\\s*\\(\\s*req\\.(body|query|params)"
+          message: "res.send() with unescaped request data — reflected XSS risk"
+        - regex: "res\\.end\\s*\\(\\s*req\\.(body|query|params)"
+          message: "res.end() with unescaped request data — reflected XSS risk"
+
+  - id: EXPRESS-003
+    name: "Express — eval() with Request Data"
+    category: code_injection
+    severity: CRITICAL
+    cwe: "CWE-95"
+    confidence: HIGH
+    fix: >
+      Never use eval() with user-supplied data.
+      If you need to evaluate mathematical expressions, use a safe library like mathjs.
+    references:
+      - "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/eval#never_use_eval!"
+    patterns:
+      javascript:
+        - regex: "eval\\s*\\(\\s*req\\.(body|query|params)"
+          message: "eval() with user-supplied request data — critical code injection risk"
+
+  - id: EXPRESS-004
+    name: "Express — Missing Rate Limiting"
+    category: configuration
+    severity: LOW
+    cwe: "CWE-307"
+    confidence: LOW
+    fix: >
+      Add express-rate-limit to authentication and sensitive endpoints:
+        const rateLimit = require('express-rate-limit');
+        const limiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 100 });
+        app.use('/api/', limiter);
+    references:
+      - "https://cheatsheetseries.owasp.org/cheatsheets/Denial_of_Service_Cheat_Sheet.html"
+    patterns:
+      javascript:
+        - regex: "app\\.post\\s*\\(['\"](?:/api/)?(?:login|auth|register|signup|reset)"
+          message: "Authentication endpoint without visible rate limiting — brute-force risk"

@@ -1,0 +1,52 @@
+rules:
+  - id: SQLI-001
+    name: "SQL Injection via String Concatenation"
+    category: sql_injection
+    severity: CRITICAL
+    cwe: "CWE-89"
+    confidence: HIGH
+    fix: >
+      Use parameterized queries / prepared statements.
+      PHP: $stmt = $pdo->prepare('SELECT * FROM users WHERE id = ?'); $stmt->execute([$id]);
+      Python: cursor.execute('SELECT * FROM users WHERE id = %s', (user_id,))
+      JS (mysql2): connection.execute('SELECT * FROM users WHERE id = ?', [id])
+    references:
+      - "https://owasp.org/www-community/attacks/SQL_Injection"
+      - "https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html"
+      - "https://cwe.mitre.org/data/definitions/89.html"
+    patterns:
+      php:
+        - regex: "(?i)(mysql_query|mysqli_query|pg_query)\\s*\\([^,)]*\\.\\s*\\$"
+          message: "SQL query built with string concatenation — user input may flow directly into the query"
+        - regex: "(?i)(mysql_query|mysqli_query|pg_query)\\s*\\([^)]*\\$_(GET|POST|REQUEST|COOKIE)"
+          message: "Superglobal ($_GET/$_POST) used directly inside a SQL function call"
+        - regex: "(?i)->\\s*query\\s*\\([^)]*\\$_(GET|POST|REQUEST|COOKIE)"
+          message: "PDO/MySQLi query() called with unsanitized superglobal"
+      python:
+        - regex: "\\.execute\\s*\\(\\s*f[\"']"
+          message: "f-string used to build a SQL query inside execute()"
+        - regex: "\\.execute\\s*\\(\\s*\"[^\"]*\"\\s*\\+"
+          message: "String concatenation inside execute() — potential SQL injection"
+        - regex: "\\.executemany\\s*\\(\\s*f[\"']"
+          message: "f-string used inside executemany()"
+      javascript:
+        - regex: "(?i)(query|execute|raw)\\s*\\(\\s*[`\"'].*\\$\\{(req\\.|params|body|query)"
+          message: "Template literal with request data used to build a SQL query"
+        - regex: "(?i)(query|execute)\\s*\\(\\s*[\"'`][^\"'`]*[\"'`]\\s*\\+\\s*(req\\.|params|body|query)"
+          message: "String concatenation with request data inside a SQL call"
+
+  - id: SQLI-002
+    name: "Use of Deprecated/Unsafe MySQL Functions"
+    category: sql_injection
+    severity: HIGH
+    cwe: "CWE-89"
+    confidence: MEDIUM
+    fix: >
+      Replace deprecated mysql_* functions with MySQLi or PDO.
+      These old functions have no support for prepared statements.
+    references:
+      - "https://www.php.net/manual/en/migration70.removed-exts-sapis.php"
+    patterns:
+      php:
+        - regex: "\\b(mysql_connect|mysql_query|mysql_fetch_array|mysql_escape_string)\\s*\\("
+          message: "Deprecated mysql_* extension used — these functions were removed in PHP 7"

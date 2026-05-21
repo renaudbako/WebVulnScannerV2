@@ -1,0 +1,45 @@
+# .vulnscanner.yaml
+# Drop this file in your project root. WebVulnScanner picks it up automatically.
+# All fields are optional — uncomment and edit only what you need.
+
+scan:
+  # Glob patterns to skip (paths relative to the scan target)
+  exclude:
+    - "*.min.js"
+    - "*.min.css"
+    - "*.map"
+    - "node_modules/**"
+    - "vendor/**"
+    - "bower_components/**"
+    - "dist/**"
+    - "build/**"
+    - ".git/**"
+    - "tests/**"
+    - "coverage/**"
+
+  # Skip files larger than this (kilobytes). Default: 1024 (1 MB)
+  max_file_kb: 1024
+
+  # Set true to skip the OSV dependency API call (faster, works offline)
+  skip_deps: false
+
+gate:
+  # Exit with code 1 if any finding is at or above this severity.
+  # Options: CRITICAL | HIGH | MEDIUM | LOW | INFO | NONE (never fail)
+  # Recommended for CI: HIGH
+  fail_on: HIGH
+
+rules:
+  # Disable specific rules by ID. Useful for suppressing known false-positives.
+  disable: []
+  #  - IDEBUG-001    # DEBUG=True (if you intentionally check this in)
+  #  - SEC-001       # Hardcoded password (if caught by another scanner)
+
+  # Load additional YAML rule files from a custom directory.
+  # extra_rules_dir: ./custom-rules
+
+output:
+  # Uncomment to always generate these reports without passing CLI flags.
+  # html:  reports/security.html
+  # json:  reports/security.json
+  # sarif: reports/security.sarif

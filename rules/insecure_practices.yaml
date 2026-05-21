@@ -1,0 +1,169 @@
+rules:
+  - id: ICMD-001
+    name: "OS Command Injection"
+    category: command_injection
+    severity: CRITICAL
+    cwe: "CWE-78"
+    confidence: HIGH
+    fix: >
+      Never pass user input to shell commands.
+      Python: use subprocess.run(['cmd', arg], shell=False)  — pass arguments as a list.
+      PHP: escapeshellarg() / escapeshellcmd() before exec(), or avoid shell calls entirely.
+    references:
+      - "https://owasp.org/www-community/attacks/Command_Injection"
+      - "https://cwe.mitre.org/data/definitions/78.html"
+    patterns:
+      python:
+        - regex: 'os\.system\s*\('
+          message: "os.system() passes its argument to the shell — use subprocess with shell=False"
+        - regex: 'subprocess\.(call|run|Popen|check_output|check_call)\s*\([^)]*shell\s*=\s*True'
+          message: "subprocess called with shell=True — avoid when arguments include user input"
+        - regex: '(?i)(popen|popen2|popen3)\s*\('
+          message: "os.popen() passes input to the shell — prefer subprocess with a list"
+      php:
+        - regex: '(?i)(exec|system|shell_exec|passthru|popen)\s*\([^)]*\$_(GET|POST|REQUEST|COOKIE)'
+          message: "Shell function called with unsanitized superglobal — critical command injection risk"
+        - regex: '(?i)proc_open\s*\([^)]*\$_(GET|POST|REQUEST)'
+          message: "proc_open() with user-supplied command — command injection risk"
+        - regex: '`[^`]*\$_(GET|POST|REQUEST|COOKIE)[^`]*`'
+          message: "Backtick operator with superglobal — executes shell command with user input"
+
+  - id: IFILE-001
+    name: "Remote / Local File Inclusion"
+    category: file_inclusion
+    severity: CRITICAL
+    cwe: "CWE-98"
+    confidence: HIGH
+    fix: >
+      Never use user input directly in include/require paths.
+      Use an allowlist of permitted filenames and map them to hard-coded paths.
+    references:
+      - "https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/07-Input_Validation_Testing/11.1-Testing_for_Local_File_Inclusion"
+    patterns:
+      php:
+        - regex: '(?i)(include|require|include_once|require_once)\s*\(?\s*\$_(GET|POST|REQUEST|COOKIE)'
+          message: "File inclusion path derived from user input — trivially exploitable for RFI/LFI"
+        - regex: '(?i)(include|require|include_once|require_once)\s*\(?[^)]*\.\s*\$_(GET|POST)'
+          message: "File path concatenated with user input before include/require"
+
+  - id: IDESER-001
+    name: "Insecure Deserialization"
+    category: deserialization
+    severity: HIGH
+    cwe: "CWE-502"
+    confidence: MEDIUM
+    fix: >
+      Never deserialize untrusted data with native serialization formats.
+      PHP: prefer JSON (json_decode) over unserialize().
+      Python: never use pickle.loads() on user-supplied data; prefer json.loads().
+    references:
+      - "https://owasp.org/www-community/vulnerabilities/Deserialization_of_untrusted_data"
+    patterns:
+      php:
+        - regex: '(?i)unserialize\s*\([^)]*\$_(GET|POST|REQUEST|COOKIE)'
+          message: "unserialize() called with user input — allows arbitrary object injection"
+      python:
+        - regex: 'pickle\.loads?\s*\('
+          message: "pickle.loads() can execute arbitrary code when deserializing untrusted data"
+        - regex: 'yaml\.load\s*\([^,)]+\)'
+          message: "yaml.load() without Loader= is unsafe; use yaml.safe_load() instead"
+        - regex: 'marshal\.loads?\s*\('
+          message: "marshal.loads() is unsafe with untrusted input — prefer json"
+
+  - id: ICRYPTO-001
+    name: "Weak Cryptographic Hash (MD5 / SHA-1)"
+    category: cryptography
+    severity: MEDIUM
+    cwe: "CWE-327"
+    confidence: HIGH
+    fix: >
+      Use SHA-256 or stronger for general hashing.
+      For passwords, use bcrypt/argon2: Python: bcrypt.hashpw(), PHP: password_hash($pwd, PASSWORD_BCRYPT)
+    references:
+      - "https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html"
+    patterns:
+      python:
+        - regex: 'hashlib\.(md5|sha1)\s*\('
+          message: "MD5/SHA-1 is cryptographically weak — use SHA-256 or better"
+        - regex: '(?i)crypt\.(md5|sha1)\s*\('
+          message: "Weak hash algorithm detected"
+      php:
+        - regex: '\bmd5\s*\('
+          message: "md5() is cryptographically broken — use password_hash() for passwords or hash('sha256', ...) for integrity"
+        - regex: '\bsha1\s*\('
+          message: "sha1() is cryptographically weak — prefer hash('sha256', ...) or better"
+      javascript:
+        - regex: '(?i)(createHash|crypto\.subtle\.digest)\s*\(\s*[''"]md5[''"]'
+          message: "MD5 is cryptographically broken — use SHA-256 or better"
+
+  - id: ICRYPTO-002
+    name: "Insecure Random Number Generation"
+    category: cryptography
+    severity: MEDIUM
+    cwe: "CWE-338"
+    confidence: MEDIUM
+    fix: >
+      For security-sensitive values (tokens, session IDs, OTPs) use a CSPRNG:
+      Python: secrets.token_hex(32)
+      PHP: random_bytes() or bin2hex(random_bytes(32))
+      JS: crypto.getRandomValues() or crypto.randomUUID()
+    references:
+      - "https://cwe.mitre.org/data/definitions/338.html"
+    patterns:
+      python:
+        - regex: '(?i)\brandom\.(random|randint|randrange|choice|seed)\s*\('
+          message: "random module is not cryptographically secure — use the secrets module for security tokens"
+      php:
+        - regex: '\b(rand|mt_rand|array_rand|shuffle)\s*\('
+          message: "rand()/mt_rand() are not cryptographically secure — use random_bytes() for security tokens"
+      javascript:
+        - regex: 'Math\.random\s*\('
+          message: "Math.random() is not cryptographically secure — use crypto.getRandomValues() for security tokens"
+
+  - id: IDEBUG-001
+    name: "Debug Mode / Error Display Enabled in Production"
+    category: configuration
+    severity: MEDIUM
+    cwe: "CWE-489"
+    confidence: MEDIUM
+    fix: >
+      Disable debug output in production.
+      PHP: display_errors = Off in php.ini; error_reporting(0)
+      Python/Django: DEBUG = False in settings.py
+      Never expose stack traces to end users.
+    references:
+      - "https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/10-Test_for_Subdomain_Takeover"
+    patterns:
+      python:
+        - regex: '(?i)DEBUG\s*=\s*True'
+          message: "Django/Flask DEBUG = True — ensure this is never True in production"
+        - regex: '(?i)app\.run\s*\([^)]*debug\s*=\s*True'
+          message: "Flask app.run() with debug=True — disable before deploying"
+      php:
+        - regex: '(?i)display_errors\s*=\s*(1|On|true)'
+          message: "PHP display_errors is On — stack traces should not be shown to users"
+        - regex: '(?i)ini_set\s*\(\s*[''"]display_errors[''"]\s*,\s*[''"]?(1|On|true)'
+          message: "ini_set('display_errors', 1) — disclose errors only in development"
+
+  - id: IPATH-001
+    name: "Path Traversal"
+    category: path_traversal
+    severity: HIGH
+    cwe: "CWE-22"
+    confidence: MEDIUM
+    fix: >
+      Validate and canonicalize file paths before use.
+      Python: use pathlib.Path.resolve() then check the path starts with a safe base directory.
+      PHP: realpath() + validate the result starts within the intended directory.
+      Never trust user input that contains .. or absolute path characters.
+    references:
+      - "https://owasp.org/www-community/attacks/Path_Traversal"
+    patterns:
+      python:
+        - regex: 'open\s*\(\s*(?:os\.path\.join\s*\([^)]*\$|[^,)]*\+[^,)]*(?:request|GET|POST|args|form))'
+          message: "File path potentially derived from user input passed to open()"
+        - regex: 'os\.path\.join\s*\([^)]*(?:request\.|args\.|form\.|GET\[|POST\[)'
+          message: "os.path.join() with user-supplied path component — validate against a base directory"
+      php:
+        - regex: '(?i)(file_get_contents|fopen|readfile|file)\s*\([^)]*\$_(GET|POST|REQUEST)'
+          message: "File function called with user-supplied path — path traversal risk"

@@ -1,0 +1,119 @@
+rules:
+  - id: DJG-001
+    name: "Django — mark_safe() with User-Controlled Input"
+    category: xss
+    severity: HIGH
+    cwe: "CWE-79"
+    confidence: HIGH
+    fix: >
+      Never call mark_safe() on untrusted data.
+      Use Django's template auto-escaping instead, or escape manually:
+        from django.utils.html import escape
+        safe_value = mark_safe(escape(user_input))  # escape first, then mark safe
+    references:
+      - "https://docs.djangoproject.com/en/stable/ref/utils/#django.utils.html.mark_safe"
+      - "https://owasp.org/www-community/attacks/xss/"
+    patterns:
+      python:
+        - regex: "mark_safe\\s*\\(.*(?:request\\.|GET\\[|POST\\[|data\\[|form\\[)"
+          message: "mark_safe() called with what appears to be user-controlled input — XSS risk"
+        - regex: "mark_safe\\s*\\(\\s*f[\"']"
+          message: "mark_safe() called with an f-string — ensure no user input is interpolated"
+
+  - id: DJG-002
+    name: "Django — Raw SQL with String Formatting"
+    category: sql_injection
+    severity: CRITICAL
+    cwe: "CWE-89"
+    confidence: HIGH
+    fix: >
+      Use Django's ORM parameterization:
+        MyModel.objects.raw("SELECT * FROM t WHERE id = %s", [user_id])
+        cursor.execute("SELECT * FROM t WHERE id = %s", [user_id])
+      Never use .format(), f-strings, or % with raw SQL.
+    references:
+      - "https://docs.djangoproject.com/en/stable/topics/db/sql/#passing-parameters-into-raw"
+    patterns:
+      python:
+        - regex: "\\.raw\\s*\\(\\s*f[\"']"
+          message: "ORM .raw() called with f-string — SQL injection risk"
+        - regex: "\\.raw\\s*\\(\\s*[\"'][^\"']*[\"']\\s*\\.format\\("
+          message: "ORM .raw() called with .format() string — SQL injection risk"
+        - regex: "connection\\.cursor\\(\\)[\\s\\S]{0,50}\\.execute\\(\\s*f[\"']"
+          message: "cursor.execute() with f-string in Django view"
+        - regex: "extra\\s*\\(\\s*where\\s*=\\s*\\[[^\\]]*%\\s*(?!s)[^s]"
+          message: "ORM .extra(where=) with unsafe formatting"
+
+  - id: DJG-003
+    name: "Django — DEBUG = True"
+    category: configuration
+    severity: MEDIUM
+    cwe: "CWE-489"
+    confidence: HIGH
+    fix: >
+      Set DEBUG = False in production settings.
+      Use environment variables:
+        DEBUG = os.environ.get('DJANGO_DEBUG', 'False') == 'True'
+      Keep sensitive settings in a separate production_settings.py not in version control.
+    references:
+      - "https://docs.djangoproject.com/en/stable/ref/settings/#debug"
+    patterns:
+      python:
+        - regex: "^\\s*DEBUG\\s*=\\s*True"
+          message: "Django DEBUG = True — never deploy with debug mode enabled"
+
+  - id: DJG-004
+    name: "Django — ALLOWED_HOSTS Wildcard"
+    category: configuration
+    severity: HIGH
+    cwe: "CWE-183"
+    confidence: HIGH
+    fix: >
+      Set ALLOWED_HOSTS to the specific domains your app serves:
+        ALLOWED_HOSTS = ['yourdomain.com', 'www.yourdomain.com']
+      A wildcard ('*') disables Django's Host header validation.
+    references:
+      - "https://docs.djangoproject.com/en/stable/ref/settings/#allowed-hosts"
+    patterns:
+      python:
+        - regex: "ALLOWED_HOSTS\\s*=\\s*\\[\\s*['\"]\\*['\"]\\s*\\]"
+          message: "ALLOWED_HOSTS = ['*'] disables Host header validation — specify explicit domains"
+
+  - id: DJG-005
+    name: "Django — CSRF Middleware Disabled"
+    category: csrf
+    severity: HIGH
+    cwe: "CWE-352"
+    confidence: HIGH
+    fix: >
+      Keep 'django.middleware.csrf.CsrfViewMiddleware' in MIDDLEWARE.
+      If you must disable CSRF for an API endpoint, use @csrf_exempt sparingly
+      and ensure the endpoint is protected by token authentication instead.
+    references:
+      - "https://docs.djangoproject.com/en/stable/ref/csrf/"
+    patterns:
+      python:
+        - regex: "csrf_exempt"
+          message: "CSRF protection explicitly disabled — verify this endpoint is protected by other means"
+        - regex: "#.*CsrfViewMiddleware"
+          message: "CsrfViewMiddleware appears commented out — CSRF protection may be disabled globally"
+
+  - id: DJG-006
+    name: "Django — render_to_string / render with User-Supplied Template Name"
+    category: ssti
+    severity: CRITICAL
+    cwe: "CWE-94"
+    confidence: MEDIUM
+    fix: >
+      Never use user-supplied strings as template names.
+      Maintain an allowlist of valid template paths and select from it:
+        SAFE_TEMPLATES = {'home': 'home.html', 'about': 'about.html'}
+        template_name = SAFE_TEMPLATES.get(request.GET.get('page'), 'home.html')
+    references:
+      - "https://owasp.org/www-community/attacks/Server_Side_Template_Injection"
+    patterns:
+      python:
+        - regex: "render_to_string\\s*\\([^)]*(?:request\\.GET|request\\.POST|request\\.data)"
+          message: "render_to_string() with user-supplied template name — Server-Side Template Injection risk"
+        - regex: "Template\\s*\\(\\s*(?:request\\.|GET\\[|POST\\[)"
+          message: "Django Template() instantiated with user input — SSTI risk"

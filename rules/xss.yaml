@@ -1,0 +1,95 @@
+rules:
+  - id: XSS-001
+    name: "Reflected XSS — Unsanitized Output"
+    category: xss
+    severity: HIGH
+    cwe: "CWE-79"
+    confidence: HIGH
+    fix: >
+      Always encode/escape user-controlled values before rendering them.
+      PHP: echo htmlspecialchars($_GET['name'], ENT_QUOTES, 'UTF-8');
+      Twig/Blade: {{ variable }} auto-escapes; use {!! variable !!} only for trusted HTML.
+    references:
+      - "https://owasp.org/www-community/attacks/xss/"
+      - "https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html"
+      - "https://cwe.mitre.org/data/definitions/79.html"
+    patterns:
+      php:
+        - regex: '(?i)echo\s+\$_(GET|POST|REQUEST|COOKIE|SERVER)\s*\['
+          message: "Superglobal echoed directly to output without HTML-encoding"
+        - regex: '(?i)print\s+\$_(GET|POST|REQUEST|COOKIE)\s*\['
+          message: "Superglobal printed directly to output without HTML-encoding"
+        - regex: '(?i)echo\s+\$_(GET|POST|REQUEST)\b'
+          message: "Unsanitized superglobal echoed — could lead to reflected XSS"
+
+  - id: XSS-002
+    name: "DOM-Based XSS Sink"
+    category: xss
+    severity: HIGH
+    cwe: "CWE-79"
+    confidence: MEDIUM
+    fix: >
+      Do not assign untrusted data to innerHTML/outerHTML.
+      Use textContent for plain-text output, or sanitize with DOMPurify:
+        element.innerHTML = DOMPurify.sanitize(userInput);
+    references:
+      - "https://owasp.org/www-community/attacks/DOM_Based_XSS"
+    patterns:
+      javascript:
+        - regex: '\.innerHTML\s*=\s*(?![`''"]\s*[`''"]\s*;)'
+          message: "innerHTML assigned a non-empty value — ensure it does not contain unsanitized user input"
+        - regex: '\.outerHTML\s*='
+          message: "outerHTML assignment can introduce XSS if value is user-controlled"
+        - regex: '(?i)document\.write\s*\('
+          message: "document.write() can introduce XSS; avoid in favour of DOM APIs"
+        - regex: '(?i)\.insertAdjacentHTML\s*\('
+          message: "insertAdjacentHTML() is an XSS sink — sanitize the HTML argument"
+
+  - id: XSS-003
+    name: "Dangerous Use of eval()"
+    category: xss
+    severity: HIGH
+    cwe: "CWE-95"
+    confidence: HIGH
+    fix: >
+      Avoid eval() entirely.
+      Replace dynamic code execution with safe alternatives:
+        - JSON.parse() instead of eval() for data
+        - Function constructors only with fully trusted, static strings
+    references:
+      - "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/eval#never_use_eval!"
+    patterns:
+      javascript:
+        - regex: '\beval\s*\('
+          message: "eval() executes arbitrary code — never pass user-controlled strings to it"
+        - regex: '\bnew\s+Function\s*\('
+          message: "new Function() is equivalent to eval() and can execute arbitrary code"
+        - regex: 'setTimeout\s*\(\s*["\''`][^"''`]+\+[^"''`]+'
+          message: "setTimeout() called with a string that includes concatenation — potential code injection"
+      php:
+        - regex: '\beval\s*\('
+          message: "eval() in PHP executes arbitrary PHP code — extremely dangerous with user input"
+        - regex: '(?i)(preg_replace)\s*\([^,]*\/e[imsx]*[''"]'
+          message: "preg_replace() with /e modifier executes the replacement as PHP code (removed in PHP 7)"
+
+  - id: XSS-004
+    name: "javascript: URI Pseudo-Protocol"
+    category: xss
+    severity: MEDIUM
+    cwe: "CWE-79"
+    confidence: HIGH
+    fix: >
+      Never place javascript: URIs in href or src attributes.
+      Validate URLs against an allowlist of safe schemes (http, https, mailto).
+    references:
+      - "https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html"
+    patterns:
+      html:
+        - regex: '(?i)href\s*=\s*[''"]javascript:'
+          message: "javascript: URI in href — can be used to execute scripts on click"
+      php:
+        - regex: '(?i)(href|src)\s*=\s*[''"]javascript:'
+          message: "javascript: URI hard-coded in PHP output"
+      javascript:
+        - regex: '(?i)(href|location)\s*=.*javascript:'
+          message: "javascript: URI assigned dynamically — potential XSS"
